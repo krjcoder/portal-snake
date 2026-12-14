@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Portal Snake</title>
+<meta name="claude:search" content="A playable Snake game with portal walls, brick walls and obstacles. Steer with WASD, arrow keys, swipes or on-screen buttons, and chase a best score on a purple grid board.">
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#ece9f7;--ink:#241b42;--btn:#fff;--edge:#6d55c9;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#151026;--ink:#eeeaff;--btn:#2a2148;--edge:#8f78e8}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#151026;--ink:#eeeaff;--btn:#2a2148;--edge:#8f78e8}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+main{width:min(92vw,460px,max(260px,100vh - 390px));margin:auto;padding:12px 0}
+h1,.score,button{font-family:Silkscreen,ui-monospace,monospace}
+h1{font-size:1.7rem;margin:0}
+.score{display:flex;justify-content:space-between;margin:4px 0 8px}
+.board{position:relative}
+canvas{display:block;width:100%;aspect-ratio:1;background:#231a40;touch-action:none}
+.board{padding:12px;border-radius:8px;background:repeating-linear-gradient(45deg,#22c7d6 0 10px,#8b5cf6 10px 20px)}
+.board.walls{background-color:#c2493d;background-image:linear-gradient(#f0d9c0 2px,transparent 2px),linear-gradient(90deg,#f0d9c0 2px,transparent 2px),linear-gradient(90deg,#f0d9c0 2px,transparent 2px);background-size:24px 12px,24px 12px,24px 12px;background-position:0 0,0 0,12px 6px}
+h2{font:1rem Silkscreen,ui-monospace,monospace;margin:18px 0 4px}
+li{margin:4px 0}
+#msg{position:absolute;inset:12px;display:flex;align-items:center;justify-content:center;text-align:center;color:#fff;background:#231a40cc;padding:20px;pointer-events:none;white-space:pre-line;font:1.1rem/1.6 Silkscreen,monospace}
+#msg[hidden]{display:none}
+button{background:var(--btn);color:var(--ink);border:2px solid var(--edge);border-radius:6px;padding:10px;font-size:.9rem;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:3px solid #f5b83d}
+.bar{display:flex;gap:8px;margin:10px 0}.bar button{flex:1}
+[aria-pressed=true]{background:var(--edge);color:#fff}
+button{user-select:none;-webkit-user-select:none}.pad button{padding:14px}
+summary{cursor:pointer;text-align:center;margin:16px 0;font:1rem Silkscreen,ui-monospace,monospace}
+.pad{display:grid;grid-template-columns:repeat(3,76px);gap:6px;justify-content:center}
+.pad [data-d=up]{grid-column:2}.pad [data-d=left]{grid-column:1}
+p{margin:10px 0;text-align:center}
+</style>
+</head>
+<body>
+<main>
+<h1>Portal Snake</h1>
+<div class="score"><span>Score <b id="score">0</b></span><span>Best <b id="best">0</b></span></div>
+<div class="bar" role="group" aria-label="Difficulty"><button data-level="easy" aria-pressed="false">Easy</button><button data-level="medium" aria-pressed="true">Medium</button><button data-level="hard" aria-pressed="false">Hard</button></div>
+<div class="board"><canvas id="c" aria-label="Snake game board"></canvas><div id="msg" role="status"></div></div>
+<div class="bar"><button id="play">Start</button><button id="mode">Walls: portal</button><button id="sound">Sound: on</button></div>
+<div class="pad">
+<button data-d="up" aria-label="Up">▲</button><button data-d="left" aria-label="Left">◀</button><button data-d="down" aria-label="Down">▼</button><button data-d="right" aria-label="Right">▶</button>
+</div>
+<details>
+<summary>How to play and rules</summary>
+<h2>How to play</h2>
+<ol>
+<li>Pick Easy, Medium or Hard.</li>
+<li>Choose your walls with the Walls button.</li>
+<li>Press Start, then guide the snake to the rat.</li>
+<li>Each rat scores 1 point and makes the snake 1 segment longer.</li>
+</ol>
+<h2>Controls</h2>
+<ul>
+<li>Steer with the arrow keys, WASD, a swipe on the board or the arrow buttons.</li>
+<li>Tap or click the board to start, pause or play again.</li>
+<li>Press Space or the Pause button to pause and resume.</li>
+<li>Press M or the Sound button to turn sound off or on.</li>
+</ul>
+<h2>Rules</h2>
+<ul>
+<li>The game ends if the snake bites itself or hits a grey block.</li>
+<li>A new grey block appears after every 5 rats.</li>
+<li>Blue and purple portal walls send you out of the opposite side.</li>
+<li>Red brick walls end the game if you hit them.</li>
+<li>The snake cannot turn straight back on itself.</li>
+<li>Changing the difficulty or walls restarts the game.</li>
+<li>Fill every free square to win.</li>
+</ul>
+</details>
+</main>
+<script id="core">
+const N=18, DIRS={up:[0,-1],down:[0,1],left:[-1,0],right:[1,0]};
+const key=(x,y)=>y*N+x;
+const LEVELS={easy:{base:170,min:100},medium:{base:130,min:70},hard:{base:95,min:50}};
+// 1 ms quicker per extra segment: gradual enough to go unannounced
+const delayFor=(level,len)=>Math.max(LEVELS[level].min,LEVELS[level].base-(len-3));
+function newGame(portal=true,rand=Math.random,level='medium'){
+  const g={portal,rand,level,snake:[[9,9],[8,9],[7,9]],used:new Set([key(9,9),key(8,9),key(7,9)]),blocks:new Set(),dir:null,queue:[],score:0,delay:delayFor(level,3),over:false,won:false,fruit:null};
+  g.fruit=freeCell(g,0);
+  return g;
+}
+function freeCell(g,minDist){
+  const [hx,hy]=g.snake[0], free=[];
+  for(let y=0;y<N;y++)for(let x=0;x<N;x++){
+    const k=key(x,y);
+    if(g.used.has(k)||g.blocks.has(k))continue;
+    if(g.fruit&&g.fruit[0]===x&&g.fruit[1]===y)continue;
+    if(Math.abs(x-hx)+Math.abs(y-hy)<minDist)continue;
+    free.push([x,y]);
+  }
+  return free.length?free[Math.floor(g.rand()*free.length)]:null;
+}
+// Queue up to two turns so quick corners are not lost
+function steer(g,d){
+  const set=g.queue.length?g.queue[g.queue.length-1]:g.dir;
+  const last=set||'right'; // the snake starts facing right
+  const reverse=last&&DIRS[d][0]+DIRS[last][0]===0&&DIRS[d][1]+DIRS[last][1]===0;
+  if(g.queue.length<2&&d!==set&&!reverse)g.queue.push(d);
+}
+function step(g){
+  if(g.over)return;
+  if(g.queue.length)g.dir=g.queue.shift();
+  if(!g.dir)return;
+  let x=g.snake[0][0]+DIRS[g.dir][0], y=g.snake[0][1]+DIRS[g.dir][1];
+  if(x<0||y<0||x>=N||y>=N){
+    if(!g.portal){g.over=true;return;}
+    x=(x+N)%N; y=(y+N)%N;
+  }
+  const ate=g.fruit&&x===g.fruit[0]&&y===g.fruit[1];
+  if(!ate){const t=g.snake.pop();g.used.delete(key(t[0],t[1]));} // tail moves first
+  const k=key(x,y);
+  if(g.used.has(k)||g.blocks.has(k)){g.over=true;return;}
+  g.snake.unshift([x,y]); g.used.add(k);
+  if(!ate)return;
+  g.score++; g.delay=delayFor(g.level,g.snake.length); g.fruit=null;
+  g.fruit=freeCell(g,0);
+  if(!g.fruit){g.over=g.won=true;return;}
+  if(g.score%5===0){const b=freeCell(g,4);if(b)g.blocks.add(key(b[0],b[1]));}
+}
+</script>
+<script>
+const $=id=>document.getElementById(id), cv=$('c'), ctx=cv.getContext('2d');
+let portal=true, level='medium', game=newGame(), running=false, last=0, acc=0, best=0, record=0;
+function loadBest(){
+  try{best=+localStorage.getItem('snakeBest-'+level)||0}catch(e){best=0}
+  $('best').textContent=best;
+}
+
+// Sounds are synthesised, so there are no audio files to load
+let audio=null, muted=false;
+try{muted=localStorage.getItem('snakeMuted')==='1'}catch(e){}
+function unlockAudio(){ // browsers only allow sound after a tap or key press
+  try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();if(audio.state!=='running')audio.resume().catch(()=>{})}catch(e){}
+}
+function tone(from,to,length,volume,type,delay=0){
+  if(muted||!audio||audio.state!=='running')return;
+  const t=audio.currentTime+delay, o=audio.createOscillator(), v=audio.createGain();
+  o.type=type;o.frequency.setValueAtTime(from,t);o.frequency.exponentialRampToValueAtTime(to,t+length);
+  v.gain.setValueAtTime(volume,t);v.gain.exponentialRampToValueAtTime(.001,t+length);
+  o.connect(v).connect(audio.destination);o.start(t);o.stop(t+length);
+}
+const moveSound=()=>tone(150,90,.04,.04,'triangle');
+function huntSound(){
+  tone(1400,2600,.09,.12,'sine');        // rat squeak
+  tone(300,60,.14,.25,'square',.08);     // chomp
+}
+function showSound(){$('sound').textContent='Sound: '+(muted?'off':'on')}
+function toggleSound(){
+  muted=!muted;unlockAudio();showSound();
+  try{localStorage.setItem('snakeMuted',muted?'1':'0')}catch(e){}
+}
+function draw(){
+  const size=Math.round(cv.clientWidth*(devicePixelRatio||1));
+  if(cv.width!==size)cv.width=cv.height=size;
+  const s=cv.width/N;
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.fillStyle='#2b214d';
+  for(let y=0;y<N;y++)for(let x=y%2;x<N;x+=2)ctx.fillRect(x*s,y*s,s,s);
+  const cell=(x,y,color,pad=.08)=>{ctx.fillStyle=color;ctx.fillRect((x+pad)*s,(y+pad)*s,s*(1-2*pad),s*(1-2*pad))};
+  game.blocks.forEach(k=>cell(k%N,Math.floor(k/N),'#8b84a8'));
+  if(game.fruit)drawRat((game.fruit[0]+.5)*s,(game.fruit[1]+.5)*s,s);
+  drawSnake(s);
+}
+function oval(x,y,rx,ry,color){ctx.fillStyle=color;ctx.beginPath();ctx.ellipse(x,y,rx,ry,0,0,7);ctx.fill()}
+function line(color,width,...pts){
+  ctx.strokeStyle=color;ctx.lineWidth=width;ctx.lineCap=ctx.lineJoin='round';
+  ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(...p):ctx.moveTo(...p));ctx.stroke();
+}
+function drawRat(x,y,s){
+  ctx.save();ctx.translate(x,y);ctx.scale(s*1.3,s*1.3);
+  ctx.strokeStyle='#f29ca3';ctx.lineWidth=.08;ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(-.25,.1);ctx.bezierCurveTo(-.75,.35,-.35,-.45,-.65,-.3);ctx.stroke();
+  oval(-.05,.08,.34,.25,'#b9b4c7');          // body
+  oval(.27,.08,.2,.17,'#b9b4c7');            // head
+  oval(.2,-.13,.13,.13,'#b9b4c7');oval(.2,-.13,.07,.07,'#f29ca3'); // ear
+  oval(.33,.03,.04,.04,'#1b1430');oval(.47,.11,.05,.05,'#f29ca3'); // eye, nose
+  line('#e8e5f2',.03,[.4,.14],[.52,.25]);line('#e8e5f2',.03,[.37,.15],[.38,.3]);
+  oval(-.18,.32,.09,.05,'#f29ca3');oval(.17,.32,.09,.05,'#f29ca3'); // feet
+  ctx.restore();
+}
+function drawSnake(s){
+  const body=game.snake, n=body.length, mid=p=>[(p[0]+.5)*s,(p[1]+.5)*s];
+  const wrap=d=>Math.abs(d)>1?-Math.sign(d):d; // step across a portal edge
+  for(let i=n-1;i>0;i--){ // tail first, thinner towards the end
+    const a=body[i],b=body[i-1],dx=wrap(b[0]-a[0])/2,dy=wrap(b[1]-a[1])/2;
+    const w=s*(.3+.48*Math.min(1,(n-i)/4)), color=i%2?'#4fae45':'#75d156';
+    const [ax,ay]=mid(a),[bx,by]=mid(b);
+    line(color,w,[ax,ay],[ax+dx*s,ay+dy*s]);
+    line(color,w,[bx-dx*s,by-dy*s],[bx,by]);
+  }
+  const [hx,hy]=mid(body[0]), d=DIRS[game.dir||'right'];
+  ctx.save();ctx.translate(hx,hy);ctx.rotate(Math.atan2(d[1],d[0]));ctx.scale(s,s);
+  line('#ff5470',.08,[.45,0],[.7,0],[.85,-.12]);line('#ff5470',.08,[.7,0],[.85,.12]); // tongue
+  oval(.08,0,.52,.42,game.over&&!game.won?'#c9d65c':'#9be45f');
+  for(const side of [-1,1]){oval(.16,side*.21,.14,.14,'#fff');oval(.21,side*.21,.07,.07,'#1b1430')}
+  ctx.restore();
+}
+function show(text,button){$('msg').textContent=text;$('msg').hidden=!text;$('play').textContent=button}
+function reset(){game=newGame(portal,Math.random,level);running=false;acc=0;record=best;$('score').textContent=0;show('Tap the board\nor press Start','Start');draw()}
+function start(){
+  unlockAudio();
+  if(game.over)reset();
+  if(!game.dir&&!game.queue.length)steer(game,'right');
+  running=true;show('','Pause');
+}
+function pause(){if(running){running=false;show('Paused\nTap to resume','Resume')}}
+function turn(d){
+  unlockAudio();
+  if(game.over)return;           // restart only on purpose
+  steer(game,d);
+  if(!running&&(game.dir||game.queue.length)){running=true;show('','Pause')}
+}
+function frame(now){
+  const dt=Math.min(now-last,250); last=now;
+  if(running){
+    acc+=dt;
+    while(running&&acc>=game.delay){
+      acc-=game.delay; const had=game.score;step(game);
+      if(game.score>had)huntSound();else if(!game.over)moveSound();
+      draw(); // redraw only when the board changes
+      $('score').textContent=game.score;
+      if(game.score>best){best=game.score;$('best').textContent=best;try{localStorage.setItem('snakeBest-'+level,best)}catch(e){}}
+      if(game.over){running=false;show((game.won?'You filled the board!':'Game over')+'\nScore '+game.score+(game.score>record?'\nNew best!':'')+'\nTap to play again','Play again')}
+    }
+  }
+  requestAnimationFrame(frame);
+}
+$('play').onclick=()=>running?pause():start();
+// Show the chosen difficulty and walls, and remember them
+function applyChoices(){
+  document.querySelectorAll('[data-level]').forEach(o=>o.setAttribute('aria-pressed',o.dataset.level===level));
+  $('mode').textContent='Walls: '+(portal?'portal':'solid');
+  cv.parentNode.classList.toggle('walls',!portal);
+  try{localStorage.setItem('snakeLevel',level);localStorage.setItem('snakeWalls',portal?'portal':'solid')}catch(e){}
+}
+$('mode').onclick=()=>{portal=!portal;applyChoices();reset()};
+const KEYS={w:'up',a:'left',s:'down',d:'right',arrowup:'up',arrowleft:'left',arrowdown:'down',arrowright:'right'};
+addEventListener('keydown',e=>{
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
+  const k=e.key.toLowerCase();
+  if(KEYS[k]){e.preventDefault();turn(KEYS[k])}
+  else if(k==='m'){if(!e.repeat)toggleSound()}
+  else if(k===' '){e.preventDefault();if(!e.repeat)running?pause():start()}
+});
+document.querySelectorAll('[data-d]').forEach(b=>{
+  b.onpointerdown=e=>{e.preventDefault();turn(b.dataset.d)};
+  b.onclick=e=>{if(e.detail===0)turn(b.dataset.d)}; // keyboard activation
+});
+let touch=null, swiped=false;
+cv.onpointerdown=e=>{swiped=false;touch=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)};
+cv.onpointermove=e=>{
+  if(!touch)return;
+  const dx=e.clientX-touch[0], dy=e.clientY-touch[1];
+  if(Math.max(Math.abs(dx),Math.abs(dy))<24)return;
+  turn(Math.abs(dx)>Math.abs(dy)?(dx>0?'right':'left'):(dy>0?'down':'up'));
+  touch=[e.clientX,e.clientY];swiped=true;
+};
+cv.onpointerup=()=>{if(touch&&!swiped)running?pause():start();touch=null};
+cv.onpointercancel=()=>touch=null;
+document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
+addEventListener('blur',pause);
+document.querySelectorAll('[data-level]').forEach(b=>b.onclick=()=>{
+  level=b.dataset.level;
+  applyChoices();loadBest();reset();b.blur();
+});
+$('sound').onclick=toggleSound;showSound();
+addEventListener('pointerup',unlockAudio);
+try{const l=localStorage.getItem('snakeLevel');if(LEVELS[l])level=l;portal=localStorage.getItem('snakeWalls')!=='solid'}catch(e){}
+new ResizeObserver(draw).observe(cv);
+applyChoices();loadBest();reset(); requestAnimationFrame(t=>{last=t;frame(t)});
+</script>
+</body>
+</html>
